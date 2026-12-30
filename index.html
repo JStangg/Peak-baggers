@@ -68,6 +68,7 @@ const flowerG=merge([[cone(.04,.55,3),0x5f8a35,0,.27,0],[new THREE.OctahedronGeo
 const rockG=new THREE.IcosahedronGeometry(1,1);{const a=rockG.attributes.position;for(let i=0;i<a.count;i++){const x=a.getX(i),y=a.getY(i),z=a.getZ(i),k=.7+noise(x*3.1+y*7.7,z*5.3,2)*.6;a.setXYZ(i,x*k,y*k*.8,z*k)}rockG.computeVertexNormals()}
 const box=(w,h,d,c,x,y,z,p)=>{const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),lam({color:c}));m.position.set(x,y,z);p.add(m);return m};
 function lights(sc){sc.add(new THREE.HemisphereLight(0xffffff,0x556655,.75));const l=new THREE.DirectionalLight(0xfff1d0,.6);l.position.set(1,1,.4);sc.add(l)}
+const crevM=[0x8fd0e8,0x0b1a2a].map(c=>new THREE.MeshBasicMaterial({color:c,side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:-2}));
 let near,far,chunks,man,legs,arms,birds;
 function mesh(x0,z0,w,n){const g=new THREE.PlaneGeometry(w,w,n,n).toNonIndexed();g.rotateX(-Math.PI/2);g.translate(x0+w/2,0,z0+w/2);
 const p=g.attributes.position,col=[];
@@ -96,9 +97,19 @@ o.position.set(x,height(x,z),z);o.rotation.set(0,v*6.3,0);
 if(ty==='grass'||ty==='brush'||ty==='forest'){o.scale.setScalar(.6+v);o.updateMatrix();if(ty==='grass'&&k%7===0&&f<60)blooms.setMatrixAt(f++,o.matrix);else tufts.setMatrixAt(a++,o.matrix)}
 else if(ty==='scree'||ty==='rock'||ty==='boulder'){o.scale.setScalar(.12+v*v*.55);o.updateMatrix();pebbles.setMatrixAt(b++,o.matrix)}}
 tufts.count=a;blooms.count=f;pebbles.count=b;g.userData.small=[tufts,blooms,pebbles];for(const m of g.userData.small){m.frustumCulled=false;g.add(m)}
-trees.count=t;rocks.count=r;trees.frustumCulled=rocks.frustumCulled=false;g.add(trees,rocks);return g}
+trees.count=t;rocks.count=r;trees.frustumCulled=rocks.frustumCulled=false;g.add(trees,rocks);
+// crevasses run across the slope on snow and glacier ice
+const cr=g.userData.cr=[];
+for(let n=0;n<6;n++){const x=(i+noise(i*9+n*23,j*13+n*7,31))*CH,z=(j+noise(i*11+n*5,j*7+n*29,32))*CH,t=kind(x,z);
+if((t!=='snow'&&t!=='ice')||steep(x,z)>.75||Math.hypot(x,z)<30||Math.hypot(x-run.sx,z-run.sz)<20)continue;
+const gx=height(x+3,z)-height(x-3,z),gz=height(x,z+3)-height(x,z-3),l=Math.hypot(gx,gz)||1,half=5+noise(n,i+j,33)*7,hx=-gz/l*half,hz=gx/l*half,w=.9+noise(n,i-j,34)*1.1;
+cr.push([x,z,hx,hz,w]);
+[[2,.25],[1.1,.45]].forEach(([wide,lift],m)=>{const P=[],edge=k=>{const u=k/6-1,ww=w*wide*Math.sqrt(1-u*u*.85),px=x+hx*u,pz=z+hz*u,ox=-hz/half*ww,oz=hx/half*ww;return[[px+ox,height(px+ox,pz+oz)+lift,pz+oz],[px-ox,height(px-ox,pz-oz)+lift,pz-oz]]};
+for(let k=0;k<12;k++){const[a,b]=edge(k),[c,d]=edge(k+1);P.push(...a,...c,...b,...b,...c,...d)}
+const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.Float32BufferAttribute(P,3));const mesh2=new THREE.Mesh(geo,crevM[m]);mesh2.userData.own=true;g.add(mesh2)})}
+return g}
 function stream(limit){const ci=Math.floor(run.x/CH),cj=Math.floor(run.z/CH);
-for(const[k,g]of chunks){const[i,j]=k.split(',');if(Math.abs(i-ci)>N||Math.abs(j-cj)>N){near.remove(g);g.children[0].geometry.dispose();g.children.forEach(m=>{if(m.isInstancedMesh)m.dispose()});chunks.delete(k)}}
+for(const[k,g]of chunks){const[i,j]=k.split(',');if(Math.abs(i-ci)>N||Math.abs(j-cj)>N){near.remove(g);g.children[0].geometry.dispose();g.children.forEach(m=>{if(m.isInstancedMesh)m.dispose();if(m.userData.own)m.geometry.dispose()});chunks.delete(k)}}
 for(let r=0;r<=N;r++)for(let i=ci-r;i<=ci+r;i++)for(let j=cj-r;j<=cj+r;j++){const k=i+','+j;if(chunks.has(k))continue;const g=chunk(i,j);chunks.set(k,g);near.add(g);if(--limit<=0)return}}
 function build(){const sky=new THREE.Color(0x9cc3d9);chunks=new Map();near=new THREE.Scene();far=new THREE.Scene();
 const cv=document.createElement('canvas');cv.width=2;cv.height=256;const cx=cv.getContext('2d'),gr=cx.createLinearGradient(0,0,0,256);gr.addColorStop(0,'#3f78b5');gr.addColorStop(.55,'#9cc3d9');gr.addColorStop(1,'#dbe8ea');cx.fillStyle=gr;cx.fillRect(0,0,2,256);far.background=new THREE.CanvasTexture(cv);
@@ -166,21 +177,21 @@ for(let i=0;i<1024;i++){const k=(row*1024+i)*4,e=src[k]*256+src[k+1]+src[k+2]/25
 const c=e<=0?[30+Math.max(0,60+e/90),75+Math.max(0,50+e/120),140]:Math.abs(lat)>68?[222,230,234]:e<500?[88,138,78]:e<1300?[142,150,92]:e<2400?[160,128,90]:e<3500?[138,112,100]:[240,244,246];
 img.data.set([c[0]*sh,c[1]*sh,c[2]*sh,255],(j*1024+i)*4)}}
 o.putImageData(img,0,0);gmat.map=new THREE.CanvasTexture(out);gmat.color.set(0xffffff);gmat.needsUpdate=true})().catch(()=>{});
-function marks(){gv.marks.forEach(m=>gv.ball.remove(m));gv.marks=PEAKS.concat(save.custom||[]).map(k=>{const m=new THREE.Mesh(dotG,new THREE.MeshBasicMaterial({color:k===gv.sel?0xffe14d:save.best[k.n]?0x3ddc5a:0xe8432e}));m.position.copy(onBall(k.lat,k.lon,1.004));m.userData=k;if(k===gv.sel)m.scale.setScalar(1.8);gv.ball.add(m);return m})}
+function marks(){gv.marks.forEach(m=>gv.ball.remove(m));gv.marks=PEAKS.concat(save.custom||[]).map(k=>{const m=new THREE.Mesh(dotG,new THREE.MeshBasicMaterial({color:k===gv.sel?0xffe14d:save.best[k.n]?0x3ddc5a:0xe8432e}));m.position.copy(onBall(k.lat,k.lon,1.004));m.userData=k;gv.ball.add(m);return m})}
 function pick(k,spin){gv.sel=k;if(spin){gv.rx=k.lat*Math.PI/180;gv.ry=-(k.lon+90)*Math.PI/180;gv.dist=1.9}marks();const el=$('sel');if(!el)return;const r=save.best[k.n];
 el.textContent=k.n+(k.h?', '+k.h+' m':'')+(k.pr?', prominence '+k.pr+' m':'')+'. '+(r?'Best '+fmt(r.t)+', first ascent '+r.first+'.':'Unbagged.');$('climb').hidden=false;$('climb').onclick=()=>start(k)}
 let pinch=0,moved=0;
 gv.cv.onpointerdown=e=>{gv.cv.setPointerCapture(e.pointerId);if(!gv.pts.size)moved=0;gv.pts.set(e.pointerId,[e.clientX,e.clientY]);pinch=0};
 gv.cv.onpointermove=e=>{const o=gv.pts.get(e.pointerId);if(!o)return;const dx=e.clientX-o[0],dy=e.clientY-o[1];gv.pts.set(e.pointerId,[e.clientX,e.clientY]);moved+=Math.abs(dx)+Math.abs(dy);
-if(gv.pts.size>1){const[a,b]=[...gv.pts.values()],d=Math.hypot(a[0]-b[0],a[1]-b[1]);if(pinch)gv.dist=Math.max(1.25,Math.min(3.6,1+(gv.dist-1)*pinch/d));pinch=d;moved=99}
+if(gv.pts.size>1){const[a,b]=[...gv.pts.values()],d=Math.hypot(a[0]-b[0],a[1]-b[1]);if(pinch)gv.dist=Math.max(1.1,Math.min(3.6,1+(gv.dist-1)*pinch/d));pinch=d;moved=99}
 else{const k=(gv.dist-1)*.0028;gv.ry+=dx*k;gv.rx=Math.max(-1.45,Math.min(1.45,gv.rx+dy*k))}};
 gv.cv.onpointerup=gv.cv.onpointercancel=e=>{gv.pts.delete(e.pointerId);pinch=0;if(e.type!=='pointerup'||moved>8)return;
 const r=gv.cv.getBoundingClientRect(),v=new THREE.Vector3();let best=null,near=24;
 for(const m of gv.marks){m.getWorldPosition(v);if(v.z<1/gv.dist)continue;v.project(gv.cam);const d=Math.hypot((v.x+1)/2*r.width-(e.clientX-r.left),(1-v.y)/2*r.height-(e.clientY-r.top));if(d<near){near=d;best=m.userData}}
 if(best)pick(best)};
-(function spinLoop(){requestAnimationFrame(spinLoop);if(!gv.cv.isConnected||$('menu').style.display==='none')return;gv.ball.rotation.set(gv.rx,gv.ry,0);gv.cam.position.z=gv.dist;gv.ren.render(gv.sc,gv.cam)})();
+(function spinLoop(){requestAnimationFrame(spinLoop);if(!gv.cv.isConnected||$('menu').style.display==='none')return;gv.ball.rotation.set(gv.rx,gv.ry,0);gv.cam.position.z=gv.dist;const z=Math.max(.2,Math.min(1,(gv.dist-1)/1.6));for(const m of gv.marks)m.scale.setScalar(m.userData===gv.sel?z*2:z);gv.ren.render(gv.sc,gv.cam)})();
 function menu(msg=''){run=null;$('hud').hidden=$('quit').hidden=$('sprint').hidden=true;const el=$('menu');el.style.display='block';
-el.innerHTML=`<h1>Peak Baggers</h1><p>${msg||'Spin the globe, pinch to zoom, tap a dot.'}</p><div id="holder"></div><p id="sel">No mountain selected.</p>`;
+el.innerHTML=`<h1>Peak Baggers</h1><p>${msg||'Spin the globe, pinch to zoom, tap a dot.'}</p><div id="holder"></div><p id="sel">No mountain selected.</p><p id="count" style="font-size:12px">${status}</p>`;
 const w=Math.min(innerWidth-40,560),h=Math.min(w,innerHeight*.52);gv.ren.setSize(w,h);gv.cam.aspect=w/h;gv.cam.updateProjectionMatrix();$('holder').append(gv.cv);gv.pts.clear();
 const add=(text,fn,to=el)=>{const b=document.createElement('button');b.textContent=text;b.style.whiteSpace='pre-line';b.onclick=fn;to.append(b);return b};
 const go=add('Choose my start',()=>{});go.id='climb';go.hidden=true;
@@ -197,7 +208,7 @@ async function start(pk,saved){if(busy)return;busy=true;$('menu').innerHTML='<h1
 try{await load(pk)}catch(e){busy=false;return menu('Couldn’t load that mountain. Check your connection or try other coordinates.')}busy=false;
 curPk=pk;if(saved)begin(null,saved);else pickStart()}
 function begin(spot,saved){build();$('menu').style.display='none';$('hud').hidden=$('quit').hidden=$('sprint').hidden=false;
-run=saved?{...saved}:{pk:curPk,ate:[],path:[],near:1e9,x:spot.x,z:spot.z,t:0,e:100+save.bonus,max:100+save.bonus,moved:false};
+run=saved?{...saved}:{pk:curPk,ate:[],path:[],near:1e9,x:spot.x,z:spot.z,sx:spot.x,sz:spot.z,t:0,e:100+save.bonus,max:100+save.bonus,moved:false};
 sprint=false;dead=fall=null;vel=[0,0];push=[0,0];msgT=0;yaw=Math.atan2(run.x,run.z);pitch=.35;stream(999)}
 const keep=()=>{if(run&&!dead){save.run={...run};store()}};
 $('quit').onclick=()=>{keep();menu()};
@@ -215,7 +226,7 @@ const c=ren.domElement;
 c.addEventListener('pointerdown',e=>{const o={id:e.pointerId,x:e.clientX,y:e.clientY,dx:0,dy:0};c.setPointerCapture(e.pointerId);
 if(e.clientX<innerWidth/2&&!move){move=o;stick(1,o.x,o.y,o.x,o.y)}else look=o});
 c.addEventListener('pointermove',e=>{if(move&&e.pointerId===move.id){let dx=e.clientX-move.x,dy=e.clientY-move.y;const l=Math.max(1,Math.hypot(dx,dy)/50);dx/=l;dy/=l;move.dx=dx/50;move.dy=dy/50;stick(1,move.x,move.y,move.x+dx,move.y+dy)}
-else if(look&&e.pointerId===look.id){yaw-=(e.clientX-look.x)*.006;pitch=Math.max(0,Math.min(1.2,pitch+(e.clientY-look.y)*.004));look.x=e.clientX;look.y=e.clientY}});
+else if(look&&e.pointerId===look.id){yaw-=(e.clientX-look.x)*.006;pitch=Math.max(-.9,Math.min(1.2,pitch+(e.clientY-look.y)*.004));look.x=e.clientX;look.y=e.clientY}});
 const up=e=>{if(move&&e.pointerId===move.id){move=null;stick(0,0,0,0,0)}if(look&&e.pointerId===look.id)look=null};
 c.addEventListener('pointerup',up);c.addEventListener('pointercancel',up);
 let last=0,saved=0,frame=0;
@@ -225,7 +236,7 @@ const type=kind(run.x,run.z),x=run.x,z=run.z,y0=height(x,z);
 const gx=(height(x+2,z)-height(x-2,z))/4,gz=(height(x,z+2)-height(x,z-2))/4,gl=Math.hypot(gx,gz)||1,dn=[-gx/gl,-gz/gl];
 const say=(m,d=2)=>{msg=m;msgT=d};msgT-=dt;
 const slip=()=>{fall={from:height(run.x,run.z),t:0};vel=[0,0];say('Falling!')};
-if(dead){dead.t+=dt;dead.v=Math.max(0,Math.min(18,dead.v+(Math.hypot(gx,gz)*16-4)*dt));run.x+=dn[0]*dead.v*dt;run.z+=dn[1]*dead.v*dt;phase+=dead.v*dt*3;if(dead.v>1)hop=(dead.t*2)%1}
+if(dead){dead.t+=dt;dead.v=dead.crev?0:Math.max(0,Math.min(18,dead.v+(Math.hypot(gx,gz)*16-4)*dt));run.x+=dn[0]*dead.v*dt;run.z+=dn[1]*dead.v*dt;phase+=dead.v*dt*3;if(dead.v>1)hop=(dead.t*2)%1}
 else if(fall){fall.t+=dt;run.x+=dn[0]*16*dt;run.z+=dn[1]*16*dt;
 if((fall.t>.4&&steep(run.x,run.z)<.9)||fall.t>6){const drop=Math.max(0,fall.from-height(run.x,run.z));run.e-=drop*.5;if(drop>100){run.e=0;run.fell=Math.round(drop)}say('You fell '+Math.round(drop)+' m',3);fall=null}}
 else{let ix=0,iz=0;
@@ -235,13 +246,13 @@ const drift=type==='water'?.8:type==='scree'?.35:0;
 const pace=sprint?1.6:1;let dx=(vel[0]*6*pace+dn[0]*drift+push[0])*dt,dz=(vel[1]*6*pace+dn[1]*drift+push[1])*dt;
 push=push.map(v=>v*Math.max(0,1-dt*5));
 const seg=(px,pz,o)=>{const[ox,oz,hx,hz]=o,l=hx*hx+hz*hz,u=l?Math.max(-1,Math.min(1,((px-ox)*hx+(pz-oz)*hz)/l)):0;return Math.hypot(px-ox-hx*u,pz-oz-hz*u)};
-const ci=Math.floor(x/CH),cj=Math.floor(z/CH),close=[];
-for(let i=ci-1;i<=ci+1;i++)for(let j=cj-1;j<=cj+1;j++){const g=chunks.get(i+','+j);if(!g)continue;close.push(...g.userData.obs);
+const ci=Math.floor(x/CH),cj=Math.floor(z/CH),close=[],cr=[];
+for(let i=ci-1;i<=ci+1;i++)for(let j=cj-1;j<=cj+1;j++){const g=chunks.get(i+','+j);if(!g)continue;close.push(...g.userData.obs);cr.push(...g.userData.cr);
 const u=g.userData.bush;if(u&&u.visible&&Math.hypot(u.position.x-x,u.position.z-z)<1.8){u.visible=false;run.ate.push(i+','+j);run.e=Math.min(run.max,run.e+10);say('Berries! +10 energy')}}
 const ok=(px,pz)=>(height(px,pz)<=y0||steep(px,pz)<=MAX)&&!close.some(o=>{const d=seg(px,pz,o);return d<o[4]&&d<seg(x,z,o)});
 let nx=x+dx,nz=z+dz;
 if(!ok(nx,nz)){if(ok(nx,z))nz=z;else if(ok(x,nz))nx=x;else{nx=x;nz=z}vel=[0,0];if(ix||iz)say('Blocked, go around',.5)}
-run.x=nx;run.z=nz;
+run.x=nx;run.z=nz;if(cr.some(c=>seg(nx,nz,c)<c[4]*.9)){run.e=0;run.crev=true}
 const moved=Math.hypot(nx-x,nz-z),walk=Math.min(moved,Math.hypot(ix,iz)*6*pace*dt),grade=Math.max(0,(height(nx,nz)-y0)/(moved||1));
 run.e-=walk*T[type][2]*(1+grade*1.2)*peak.k*(sprint?3:1);
 if(walk>0){man.rotation.y=Math.atan2(-ix,-iz);phase+=walk*2.5;stride+=walk;
@@ -249,14 +260,14 @@ if(type==='boulder'&&stride>1.4){stride=0;const r=Math.random()*6.3;push=[Math.c
 if(type==='rock'&&Math.random()<walk*.004)slip()}
 if(moved>0&&steep(nx,nz)>MAX)slip()}
 if(run.moved&&!dead){run.t+=dt;while(run.path.length<run.t*2)run.path.push([Math.round(run.x*10)/10,Math.round(run.z*10)/10]);run.near=Math.min(run.near,Math.hypot(run.x,run.z));if(!fall&&!(move&&(move.dx||move.dy)))run.e-=.2*dt}
-hop=Math.max(0,hop-dt*3);man.rotation.order='YXZ';man.rotation.x=dead?(dead.v>1?dead.t*8:-1.57):fall?fall.t*9:0;man.rotation.z=dead&&dead.v>1?Math.sin(dead.t*11):0;
-const note=dead?(dead.drop?'Fatal fall!':'Out of energy!'):msgT>0?msg:T[type][0];
-const y=height(run.x,run.z);man.position.set(run.x,y+Math.sin(hop*Math.PI)*.8-(type==='snow'?.45:type==='mud'?.6:0),run.z);legs[0].rotation.x=Math.sin(phase)*.7;legs[1].rotation.x=-legs[0].rotation.x;arms[0].rotation.x=-legs[0].rotation.x*.8;arms[1].rotation.x=legs[0].rotation.x*.8;
+hop=Math.max(0,hop-dt*3);man.rotation.order='YXZ';man.rotation.x=dead?(dead.crev?0:dead.v>1?dead.t*8:-1.57):fall?fall.t*9:0;man.rotation.z=dead&&dead.v>1?Math.sin(dead.t*11):0;
+const note=dead?(dead.crev?'Crevasse!':dead.drop?'Fatal fall!':'Out of energy!'):msgT>0?msg:T[type][0];
+const y=height(run.x,run.z);man.position.set(run.x,y-(dead&&dead.crev?dead.t*7:0)+Math.sin(hop*Math.PI)*.8-(type==='snow'?.45:type==='mud'?.6:0),run.z);legs[0].rotation.x=Math.sin(phase)*.7;legs[1].rotation.x=-legs[0].rotation.x;arms[0].rotation.x=-legs[0].rotation.x*.8;arms[1].rotation.x=legs[0].rotation.x*.8;
 const sec=now/1000,pi=Math.floor(run.x/CH),pj=Math.floor(run.z/CH);
 for(const[k,g]of chunks){const[i,j]=k.split(',');const on=Math.abs(i-pi)<=2&&Math.abs(j-pj)<=2;for(const m of g.userData.small)m.visible=on}
 birds.forEach((b,n)=>{const a=sec*.25+n*.35,r=38+n*4;b.position.set(run.x+Math.cos(a)*r,y+20+n*1.5+Math.sin(sec+n)*3,run.z+Math.sin(a)*r);b.rotation.y=-a;b.children[0].rotation.z=Math.sin(sec*7+n)*.55;b.children[1].rotation.z=-b.children[0].rotation.z});
 const cx=run.x+Math.sin(yaw)*11*Math.cos(pitch),cz=run.z+Math.cos(yaw)*11*Math.cos(pitch);
-cam.position.set(cx,Math.max(height(cx,cz)+2,y+2+11*Math.sin(pitch)),cz);cam.lookAt(run.x,y+3,run.z);
+const rise=height(run.x-Math.sin(yaw)*14,run.z-Math.cos(yaw)*14)-y;cam.position.set(cx,Math.max(height(cx,cz)+2,y+4+11*Math.sin(pitch)),cz);cam.lookAt(run.x,y+3+Math.max(0,rise)*.55+Math.max(0,-pitch)*12,run.z);
 const gh=save.ghost&&save.ghost[peak.n];ghost.visible=!!(gh&&gh.path.length);
 if(ghost.visible){const i=Math.min(run.t*2,gh.path.length-1),a=gh.path[Math.floor(i)],b=gh.path[Math.ceil(i)],u=i%1,px=a[0]+(b[0]-a[0])*u,pz=a[1]+(b[1]-a[1])*u;ghost.position.set(px,height(px,pz),pz);if(a!==b&&(a[0]!==b[0]||a[1]!==b[1]))ghost.rotation.y=Math.atan2(a[0]-b[0],a[1]-b[1])}
 if(++frame%3===0)stream(1);
@@ -265,6 +276,21 @@ $('alt').textContent=Math.round(y+peak.base)+' m of '+peak.h;
 $('en').textContent='Energy '+Math.max(0,Math.ceil(run.e));$('fill').style.width=Math.max(0,run.e/run.max*100)+'%';
 ren.clear();ren.render(far,cam);ren.clearDepth();ren.render(near,cam);
 if(now-saved>5000){saved=now;keep()}
-if(dead){if(dead.t>7||(dead.t>2.5&&dead.v<.5))end(dead.drop?`You died after falling ${dead.drop} m on ${peak.n}.`:`Out of energy on ${peak.n}, ${dead.alt}. Try a different line.`)}else if(Math.hypot(run.x,run.z)<6)finish();else if(run.e<=0){save.ghost=save.ghost||{};const g=save.ghost[peak.n];if(!g||(!g.win&&run.near<g.d))save.ghost[peak.n]={win:false,d:run.near,path:run.path};dead={t:0,v:5,drop:run.fell,alt:$('alt').textContent};fall=null;save.run=null;store()}}
-menu();requestAnimationFrame(loop);
+if(dead){if(dead.t>7||(dead.t>2.5&&dead.v<.5))end(dead.crev?`You fell into a crevasse on ${peak.n}.`:dead.drop?`You died after falling ${dead.drop} m on ${peak.n}.`:`Out of energy on ${peak.n}, ${dead.alt}. Try a different line.`)}else if(Math.hypot(run.x,run.z)<6)finish();else if(run.e<=0){save.ghost=save.ghost||{};const g=save.ghost[peak.n];if(!g||(!g.win&&run.near<g.d))save.ghost[peak.n]={win:false,d:run.near,path:run.path};dead={t:0,v:run.crev?0:5,crev:run.crev,drop:run.fell,alt:$('alt').textContent};fall=null;save.run=null;store()}}
+// the full North American list, read once from Wikipedia and then kept on the device
+let status='Loading the full list of peaks…';
+const say2=t=>{status=t;const el=$('count');if(el)el.textContent=t};
+function addPeaks(list){for(const k of list){if(PEAKS.some(p=>Math.abs(p.lat-k.lat)<.02&&Math.abs(p.lon-k.lon)<.03))continue;
+if(PEAKS.some(p=>p.n===k.n))k.n+=' ('+(k.rg||k.lat)+')';if(PEAKS.some(p=>p.n===k.n))k.n+=' '+k.lat;PEAKS.push(k)}
+say2(PEAKS.length+' mountains on the globe. Peak data: Wikipedia, CC BY-SA.');marks()}
+function parse(html){const out=[],m=/([\d,]+(?:\.\d+)?)\s*m\b/,num=t=>{const r=t.match(m);return r?Math.round(+r[1].replace(/,/g,'')):0};
+for(const tb of new DOMParser().parseFromString(html,'text/html').querySelectorAll('table')){const rows=[...tb.rows].filter(r=>r.querySelector('.geo'));if(rows.length<200)continue;
+for(const r of rows){const c=[...r.cells].map(x=>x.textContent.replace(/\[.*?\]/g,'').trim()),e=c.findIndex(t=>m.test(t)),g=r.querySelector('.geo').textContent.split(/[;,\s]+/).map(Number);
+if(e<3||!isFinite(g[0])||!isFinite(g[1]))continue;out.push({n:c[e-3],rg:c[e-2],lat:g[0],lon:g[1],h:num(c[e]),pr:num(c[e+1]||'')})}break}
+return out}
+async function ultras(){try{let list=JSON.parse(localStorage.getItem('pbultras')||'null');
+if(!list){const j=await(await fetch('https://en.wikipedia.org/w/api.php?action=parse&page=List_of_ultras_of_North_America&prop=text&format=json&formatversion=2&origin=*')).json();
+list=parse(j.parse.text);if(list.length<250)throw new Error('short list');try{localStorage.setItem('pbultras',JSON.stringify(list))}catch(e){}}
+addPeaks(list)}catch(e){say2('Couldn’t load the full list, so only the starter peaks are showing. Reload to try again.')}}
+menu();ultras();requestAnimationFrame(loop);
 </script></body></html>
