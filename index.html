@@ -30,7 +30,7 @@ const $=id=>document.getElementById(id);
 const PEAKS=[['Matterhorn',45.9763,7.6586],['Half Dome',37.746,-119.5332],['Grand Teton',43.7412,-110.8024],['Mount Fuji',35.3606,138.7274],['Mount Rainier',46.8523,-121.7603]].map(([n,lat,lon])=>({n,lat,lon}));
 // label, speed, energy, colour
 const T={trail:['Trail',1.2,.15,0xc29a63],grass:['Meadow',1,.2,0x86ab4f],forest:['Forest',.65,.27,0x3d7048],brush:['Thick brush',.4,.45,0x5d6b2a],mud:['Bog',.35,.4,0x6b5136],scree:['Loose scree',.55,.4,0xa49c90],boulder:['Boulder field',.45,.35,0x80848c],rock:['Steep rock',.35,.55,0x6f625c],snow:['Deep snow',.5,.42,0xf2f7fb],ice:['Glacier ice',.7,.45,0xa9dbe8],water:['Creek',.3,.5,0x3d86b8],cliff:['Too steep',.35,.55,0x2f282d]};
-const CH=64,N=5;let MAX=1.15,dem=null,busy=false;
+const CH=64,N=5;let MAX=1.15,dem=null,busy=false,curPk=null;
 let save={bonus:0,best:{},run:null};
 try{Object.assign(save,JSON.parse(localStorage.getItem('pbreal')||'{}'))}catch(e){}
 const store=()=>{try{localStorage.setItem('pbreal',JSON.stringify(save))}catch(e){}};
@@ -104,18 +104,31 @@ dem={d,x:fx-tx*256,y:fy-ty*256,mpp:156543.03392*Math.cos(f)/n,base:Math.floor(lo
 // move the origin to the highest point near the given spot
 let bx=0,bz=0,bh=-1e9;for(let x=-250;x<=250;x+=10)for(let z=-250;z<=250;z+=10){const h=sample(x,z);if(h>bh){bh=h;bx=x;bz=z}}
 dem.x+=bx/dem.mpp;dem.y+=bz/dem.mpp;const top=Math.round(bh+dem.base);
-peak={n:pk.n,lat:pk.lat,s:Math.abs(Math.round(pk.lat*7+pk.lon))%97,R:1800,h:top,base:dem.base,p:.5,r:top<2000?1:top<4000?2:3};peak.H=height(0,0);return route()}
-// find a climbable way down from the summit; its far end is the trailhead
-function route(){const G=10,M=180,W=M*2+1,hs=new Float32Array(W*W),st=new Float32Array(W*W);
+peak={n:pk.n,lat:pk.lat,s:Math.abs(Math.round(pk.lat*7+pk.lon))%97,R:1800,h:top,base:dem.base,p:.5,r:top<2000?1:top<4000?2:3};peak.H=height(0,0);route()}
+// flood out from the summit to find every spot with a climbable way up
+const G=10,M=180,W=M*2+1,RING=1000;let area=null;
+function route(){const hs=new Float32Array(W*W),st=new Float32Array(W*W);
 for(let j=0;j<W;j++)for(let i=0;i<W;i++){const x=(i-M)*G,z=(j-M)*G,k=j*W+i;hs[k]=height(x,z);st[k]=steep(x,z)}
-for(const lim of[1.15,1.45,1.8,2.5,4]){const par=new Int32Array(W*W).fill(-1),c=M*W+M,q=[c];par[c]=c;let best=-1;
+for(const lim of[1.15,1.45,1.8,2.5,4]){const cost=new Float32Array(W*W).fill(-1),c=M*W+M,q=[c];cost[c]=0;let best=1e9;
 for(let h=0;h<q.length;h++){const k=q[h],i=k%W,j=(k-i)/W,d=Math.hypot(i-M,j-M)*G;
-if(d>1100&&d<1600&&(best<0||hs[k]<hs[best]))best=k;if(d>=1600)continue;
-for(let a=-1;a<2;a++)for(let b=-1;b<2;b++){const u=i+a,v=j+b,m=v*W+u;if(u<0||v<0||u>=W||v>=W||par[m]>=0||st[m]>lim)continue;par[m]=k;q.push(m)}}
-if(best<0)continue;MAX=lim;let cost=0;
-for(let k=best;k!==c;k=par[k]){const m=par[k],l=Math.hypot(k%W-m%W,Math.floor(k/W)-Math.floor(m/W))*G;cost+=l*.4*(1+1.2*Math.max(0,hs[m]-hs[k])/l)}
-peak.k=75/cost;return[(best%W-M)*G,(Math.floor(best/W)-M)*G]}
+if(d>=RING&&d<RING+100)best=Math.min(best,cost[k]);
+for(let a=-1;a<2;a++)for(let b=-1;b<2;b++){const u=i+a,v=j+b,m=v*W+u;if(u<0||v<0||u>=W||v>=W||cost[m]>=0||st[m]>lim)continue;const l=Math.hypot(a,b)*G;cost[m]=cost[k]+l*.4*(1+1.2*Math.max(0,hs[k]-hs[m])/l);q.push(m)}}
+if(best===1e9)continue;MAX=lim;peak.k=75/best;area={hs,cost};return}
 throw new Error('no route')}
+function pickStart(){const el=$('menu');el.innerHTML=`<h1>${''}</h1><p>Tap to choose your start, outside the circle. North is up. Faded ground has no way to the summit. Starting farther out costs more energy.</p><canvas id="map" width="${W}" height="${W}" style="width:100%;max-width:560px;display:block"></canvas><p id="info">No start chosen.</p>`;
+el.querySelector('h1').textContent=peak.n;
+const cv=$('map'),g=cv.getContext('2d'),img=g.createImageData(W,W),{hs,cost}=area;
+for(let j=0;j<W;j++)for(let i=0;i<W;i++){const k=j*W+i,c=T[kind((i-M)*G,(j-M)*G)][3],shade=Math.max(.45,Math.min(1.35,1+(hs[k]-hs[Math.max(0,k-W-1)])/25))*(cost[k]<0?.5:1);
+img.data.set([(c>>16)*shade,(c>>8&255)*shade,(c&255)*shade,255],k*4)}
+const dot=(i,j,r,col)=>{g.fillStyle=col;g.beginPath();g.arc(i,j,r,0,7);g.fill()};
+let spot=null;const draw=()=>{g.putImageData(img,0,0);g.strokeStyle='#e8432e';g.lineWidth=2;g.beginPath();g.arc(M,M,RING/G,0,7);g.stroke();dot(M,M,5,'#e8432e');if(spot){dot(spot[0],spot[1],7,'#fff');dot(spot[0],spot[1],4,'#14232b')}};draw();
+const add=(text,fn)=>{const b=document.createElement('button');b.textContent=text;b.onclick=fn;el.append(b);return b};
+const go=add('Start climbing',()=>{if(spot)begin({x:(spot[0]-M)*G,z:(spot[1]-M)*G})});go.disabled=true;go.style.opacity=.4;
+add('Back to mountains',()=>menu());
+cv.onclick=e=>{const r=cv.getBoundingClientRect(),i=Math.floor((e.clientX-r.left)/r.width*W),j=Math.floor((e.clientY-r.top)/r.height*W);
+let found=null,near=6;for(let a=-5;a<=5;a++)for(let b=-5;b<=5;b++){const u=i+a,v=j+b,d=Math.hypot(a,b);if(u>=0&&v>=0&&u<W&&v<W&&d<near&&area.cost[v*W+u]>=0&&Math.hypot(u-M,v-M)*G>=RING){near=d;found=[u,v]}}
+spot=found;go.disabled=!found;go.style.opacity=found?1:.4;draw();
+$('info').textContent=found?`${Math.round(Math.hypot(found[0]-M,found[1]-M)*G)} m from the summit, at ${Math.round(hs[found[1]*W+found[0]]+peak.base)} m elevation.`:'You can’t start there. Pick a bright spot outside the circle.'}}
 function menu(msg=''){run=null;$('hud').hidden=$('quit').hidden=$('sprint').hidden=true;const el=$('menu');el.style.display='block';
 el.innerHTML=`<h1>Peak Baggers</h1><p>${msg||'Real mountains. Left thumb walks, right thumb looks around. Dark ground is too steep, and a fall over 100 m is fatal.'}</p><p><b>Max energy ${100+save.bonus}</b></p>`;
 const add=(text,fn)=>{const b=document.createElement('button');b.textContent=text;b.style.whiteSpace='pre-line';b.onclick=fn;el.append(b)};
@@ -126,9 +139,10 @@ add('Add to my list',()=>{const v=($('ll').value.match(/-?\d+(\.\d+)?/g)||[]).ma
 if(!n||v.length!==2||Math.abs(v[0])>80||Math.abs(v[1])>180)return menu('Enter a name, then coordinates like 45.9763, 7.6586');
 (save.custom=save.custom||[]).push({n,lat:v[0],lon:v[1]});store();menu()})}
 async function start(pk,saved){if(busy)return;busy=true;$('menu').innerHTML='<h1>Peak Baggers</h1><p>Loading terrain…</p>';
-let spot;try{spot=await load(pk)}catch(e){busy=false;return menu('Couldn’t load that mountain. Check your connection or try other coordinates.')}busy=false;
-build();$('menu').style.display='none';$('hud').hidden=$('quit').hidden=$('sprint').hidden=false;
-run=saved?{...saved}:{pk,ate:[],path:[],near:1e9,x:spot[0],z:spot[1],t:0,e:100+save.bonus,max:100+save.bonus,moved:false};
+try{await load(pk)}catch(e){busy=false;return menu('Couldn’t load that mountain. Check your connection or try other coordinates.')}busy=false;
+curPk=pk;if(saved)begin(null,saved);else pickStart()}
+function begin(spot,saved){build();$('menu').style.display='none';$('hud').hidden=$('quit').hidden=$('sprint').hidden=false;
+run=saved?{...saved}:{pk:curPk,ate:[],path:[],near:1e9,x:spot.x,z:spot.z,t:0,e:100+save.bonus,max:100+save.bonus,moved:false};
 sprint=false;dead=fall=null;vel=[0,0];push=[0,0];msgT=0;yaw=Math.atan2(run.x,run.z);pitch=.35;stream(999)}
 const keep=()=>{if(run&&!dead){save.run={...run};store()}};
 $('quit').onclick=()=>{keep();menu()};
